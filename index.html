@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Decalque</title>
+<style>
+:root{--fundo:#eef1f4;--tinta:#17212b;--azul:#1f5fbf;--barra:#17212bdd;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--fundo:#10171f;--tinta:#e8eef5;--azul:#3d7fe0}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--fundo);color:var(--tinta);font:16px system-ui,sans-serif}
+[hidden]{display:none!important}
+#inicio{height:100%;display:flex;flex-direction:column;justify-content:center;gap:16px;padding:24px;max-width:480px;margin:auto}
+h1{margin:0;font-size:2rem}
+#previa{max-width:100%;max-height:45vh;object-fit:contain}
+button,.botao{font:inherit;font-weight:600;border:0;border-radius:10px;padding:14px;background:var(--azul);color:#fff;text-align:center}
+button:disabled{opacity:.4}
+#desenho{position:fixed;inset:0;background:#000;overflow:hidden;touch-action:none}
+video,#imagem{position:absolute;inset:0;width:100%;height:100%}
+video{object-fit:cover}
+#imagem{object-fit:contain;opacity:.5;pointer-events:none;user-select:none}
+#barra{position:absolute;left:0;right:0;bottom:0;background:var(--barra);color:#fff;padding:12px 16px calc(12px + env(safe-area-inset-bottom));display:grid;gap:10px}
+#barra label{display:flex;gap:12px;align-items:center}
+#opacidade{flex:1}
+#acoes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#acoes button{padding:12px 4px}
+button[aria-pressed=true]{background:#fff;color:#17212b}
+</style>
+</head>
+<body>
+<main id="inicio">
+  <h1>Decalque</h1>
+  <label class="botao">Escolher imagem<input id="arquivo" type="file" accept="image/*" hidden></label>
+  <img id="previa" alt="Imagem escolhida" hidden>
+  <button id="continuar" disabled>Continuar</button>
+  <p id="erro" role="alert"></p>
+</main>
+
+<section id="desenho" hidden>
+  <video id="camera" autoplay muted playsinline></video>
+  <img id="imagem" alt="">
+  <div id="barra">
+    <label>Opacidade <input id="opacidade" type="range" min="0" max="100" value="50"></label>
+    <div id="acoes">
+      <button id="voltar">Trocar imagem</button>
+      <button id="espelhar" aria-pressed="false">Espelhar</button>
+      <button id="travar" aria-pressed="false">Travar</button>
+    </div>
+  </div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const toques = new Map();
+let x = 0, y = 0, escala = 1, espelho = 1, travado = false, stream, url;
+
+function aplicar() {
+  $('imagem').style.transform = `translate(${x}px,${y}px) scale(${escala * espelho},${escala})`;
+}
+
+$('arquivo').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  if (url) URL.revokeObjectURL(url);
+  url = URL.createObjectURL(f);
+  $('previa').src = $('imagem').src = url;
+  $('previa').hidden = false;
+  $('continuar').disabled = false;
+  x = y = 0; escala = espelho = 1;
+  $('espelhar').setAttribute('aria-pressed', false);
+  aplicar();
+};
+
+$('continuar').onclick = async () => {
+  $('erro').textContent = '';
+  $('continuar').disabled = true;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false
+    });
+    $('camera').srcObject = stream;
+    $('inicio').hidden = true;
+    $('desenho').hidden = false;
+  } catch (e) {
+    $('erro').textContent = 'Não consegui abrir a câmera. Abra o app por HTTPS e permita o acesso à câmera no navegador.';
+  }
+  $('continuar').disabled = false;
+};
+
+$('voltar').onclick = () => {
+  stream.getTracks().forEach(t => t.stop());
+  toques.clear();
+  $('arquivo').value = '';
+  $('desenho').hidden = true;
+  $('inicio').hidden = false;
+};
+
+$('opacidade').oninput = e => $('imagem').style.opacity = e.target.value / 100;
+
+$('espelhar').onclick = e => {
+  espelho *= -1;
+  e.target.setAttribute('aria-pressed', espelho < 0);
+  aplicar();
+};
+
+$('travar').onclick = e => {
+  travado = !travado;
+  toques.clear();
+  e.target.setAttribute('aria-pressed', travado);
+  e.target.textContent = travado ? 'Destravar' : 'Travar';
+  $('espelhar').disabled = travado;
+};
+
+const area = $('desenho');
+area.onpointerdown = e => {
+  if (travado || e.target.closest('#barra')) return;
+  area.setPointerCapture(e.pointerId);
+  toques.set(e.pointerId, { x: e.clientX, y: e.clientY });
+};
+area.onpointermove = e => {
+  if (!toques.has(e.pointerId)) return;
+  const antes = [...toques.values()];
+  toques.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const depois = [...toques.values()];
+  const centro = p => ({ x: p.reduce((s, q) => s + q.x, 0) / p.length, y: p.reduce((s, q) => s + q.y, 0) / p.length });
+  const a = centro(antes), d = centro(depois);
+  let razao = 1;
+  if (depois.length === 2) {
+    const dist = p => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+    if (dist(antes) > 0) razao = dist(depois) / dist(antes);
+  }
+  const nova = Math.min(8, Math.max(0.2, escala * razao));
+  razao = nova / escala;
+  // amplia em torno do ponto entre os dedos
+  const cx = area.clientWidth / 2, cy = area.clientHeight / 2;
+  x = d.x - cx - (a.x - cx - x) * razao;
+  y = d.y - cy - (a.y - cy - y) * razao;
+  escala = nova;
+  aplicar();
+};
+area.onpointerup = area.onpointercancel = e => toques.delete(e.pointerId);
+</script>
+</body>
+</html>
